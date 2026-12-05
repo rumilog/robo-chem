@@ -304,7 +304,7 @@ def plan_goal(
     """Decompose ``goal`` into an ordered sub-task plan, grounded in ``scene``."""
     response = llm_client.structured_completion(
         agent=AGENT_NAME,
-        model=model or config.strong_model(),
+        model=model or config.planner_model(),
         system_prompt=_system_prompt(_PLAN_PROMPT, profile),
         user_content=[
             llm_client.text_block(

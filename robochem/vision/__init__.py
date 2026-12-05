@@ -659,7 +659,11 @@ class VisionSystem:
             query = entry.prompt or entry.name
             print(f"[VisionSystem] {object_name!r} is bench object {entry.name!r}: "
                   f"SAM prompt {query!r}")
-            located = self._locate_direct(query)
+            tracked = self.tracked.get(self._scan_key(entry.name))
+            located = (self._locate_near(query, tracked, entry.name)
+                       if tracked is not None else None)
+            if located is None:
+                located = self._locate_direct(query)
         if located is None:
             return None
         located["bench_object"] = entry.name
@@ -1264,7 +1268,54 @@ class VisionSystem:
 
         return self._fuse_masks(object_name, masks, confidences, data)
 
-    def _fuse_masks(self, object_name, masks, confidences, data, extra=None):
+    def _locate_near(self, query: str, xy, name: str):
+        """
+        ``query``'s instance nearest ``xy``, where the arm set ``name`` down.
+
+        2026-12-03 (run_20261203_193058, Make It Blue step 8): the spoon the
+        arm had put back at (0.510, -0.205) was re-found by the top-scoring
+        'white plastic tool' per camera. Cams 4 and 5 gave the pipette, cam 2
+        something else, and only cam 3 the spoon, so the 2-camera cluster won.
+        The grasp closed on the pipette bulb, lost it, and the baking soda
+        steps 8-11 were all passed over. Each camera now takes, from all its
+        candidates, the one within track_tolerance of where the arm left it.
+        None when no camera has one there (moved by hand): a normal search.
+        """
+        data = self.object_localizer.capture_pointclouds()
+        cam_ids = [c for c in self.object_localizer.camera_ids if c in data["images"]]
+        images = {c: data["images"][c] for c in cam_ids}
+        if not images or self.scene_analyzer.grounding is None:
+            return None
+        instances = self.scene_analyzer.grounding.segment_instances(images, query)
+        xy = np.asarray(xy, float)[:2]
+        masks, confidences = {}, {}
+        for cam in cam_ids:
+            best = None
+            for inst in instances.get(cam) or []:
+                pts = self.object_localizer.get_object_points_by_camera(
+                    {cam: inst["mask"]}, depth_images=data["depth_images"],
+                    intrinsics=data["intrinsics"]).get(cam)
+                if pts is None or len(pts) < self.min_object_points:
+                    continue
+                gap = float(np.linalg.norm(np.asarray(pts, float).mean(axis=0)[:2] - xy))
+                if gap <= self.track_tolerance and (best is None or gap < best[0]):
+                    best = (gap, inst)
+            if best is not None:
+                masks[cam] = best[1]["mask"]
+                confidences[cam] = float(best[1].get("score") or 0.0)
+        if not masks:
+            print(f"[VisionSystem] no {query!r} within {self.track_tolerance * 1000:.0f} mm "
+                  f"of where the arm set {name!r} down ({xy[0]:.3f}, {xy[1]:+.3f}) -- "
+                  f"moved by hand? Searching the whole bench")
+            return None
+        print(f"[VisionSystem] {name!r}: the {query!r} where the arm set it down "
+              f"({xy[0]:.3f}, {xy[1]:+.3f}), cams {sorted(masks)}")
+        # No score floor: where the arm left it is the evidence here, and a
+        # candidate that is not a camera's top one can score under 0.5.
+        return self._fuse_masks(query, masks, confidences, data, score_floor=False)
+
+    def _fuse_masks(self, object_name, masks, confidences, data, extra=None,
+                    score_floor=True):
         by_camera = self.object_localizer.get_object_points_by_camera(
             masks, depth_images=data["depth_images"], intrinsics=data["intrinsics"]
         )
@@ -1274,7 +1325,7 @@ class VisionSystem:
 
         # Drop weak SAM instances before consensus (wrong blob, tiny mask, etc.).
         score_rejected = []
-        if confidences:
+        if confidences and score_floor:
             for cam_id in list(by_camera.keys()):
                 score = confidences.get(cam_id)
                 if score is not None and float(score) < self.min_instance_score:

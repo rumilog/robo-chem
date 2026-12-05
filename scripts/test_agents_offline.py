@@ -726,6 +726,44 @@ def test_a_put_down_and_pick_up_of_the_same_container_is_dropped():
           drop_needless_regrasps(moved) == [] and len(moved.subtasks) == 3)
 
 
+def test_every_stir_has_the_stirrer_in_hand():
+    """2026-12-02: a stir drops what is held and picks up the stirrer."""
+    print("\n[plan: stir with the stirrer]")
+    from robochem.agents.planner import Plan, SubTask
+    from robochem.orchestrator.agent_orchestrator import fix_stir_grip
+
+    def texts(lines):
+        plan = Plan(goal="g", subtasks=[SubTask(i, d, target_container=t)
+                                        for i, (d, t) in enumerate(lines, 1)])
+        notes = fix_stir_grip(plan)
+        return [s.description for s in plan.subtasks], notes, plan
+
+    got, _, plan = texts([("pick up the larger spoon", "none"),
+                          ("scoop citric acid", "none"),
+                          ("dump into the clear cup and stir", "clear cup")])
+    check("spoon back, stirrer up, stir, stirrer back",
+          got == ["pick up the larger spoon", "scoop citric acid", "dump into the clear cup",
+                  "place the larger spoon back", "pick up the stirrer", "stir the clear cup",
+                  "place the stirrer back"], f"{got}")
+    check("renumbered 1..n", [s.index for s in plan.subtasks] == list(range(1, 8)))
+
+    got, notes, _ = texts([("place the stirrer back", "none"),
+                           ("pick_pipette from the clear cup", "none"),
+                           ("dispense into the beaker while stirring", "beaker"),
+                           ("place the pipette back", "none")])
+    check("no put-back of a stirrer never picked up", "place the stirrer back" != got[0], f"{got}")
+    check("dispense, pipette back, stirrer, stir, stirrer back",
+          got == ["pick_pipette from the clear cup", "dispense into the beaker",
+                  "place the pipette back", "pick up the stirrer", "stir the beaker",
+                  "place the stirrer back"], f"{got}")
+
+    ok = [("pick up the stirrer", "none"), ("stir the beaker", "beaker"),
+          ("place the stirrer back to stirrer holder", "none")]
+    got, notes, _ = texts(ok)
+    check("a correct plan is left alone", notes == [] and got == [d for d, _ in ok],
+          f"{notes}")
+
+
 def test_the_bench_is_photographed_after_each_pour():
     """2026-10-15: the report found B empty and could not say it had turned blue."""
     print("\n[loop: photos after each pour]")
@@ -1247,6 +1285,7 @@ def main():
     test_a_put_down_and_pick_up_of_the_same_container_is_dropped()
     test_the_first_of_two_pours_into_one_cup_keeps_some()
     test_the_operator_can_change_a_parameter_at_the_step_prompt()
+    test_every_stir_has_the_stirrer_in_hand()
     test_the_bench_is_photographed_after_each_pour()
     test_a_malformed_value_is_dropped_not_passed_on()
     test_dry_run_moves_nothing()

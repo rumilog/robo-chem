@@ -23,7 +23,7 @@ Names the manifest does not know are left alone, so hand-typed ``--skill``
 commands keep working on any bench.
 """
 
-from dataclasses import dataclass
+from dataclasses import replace, dataclass
 from typing import Dict, List, Optional, Tuple
 
 from .label_resolver import normalize_label
@@ -630,7 +630,52 @@ MAKE_IT_BLUE = BenchManifest("make_it_blue", [
     skill_defaults=MAGIC_BEAKER.skill_defaults,
 )
 
+def _blue(name: str) -> BenchObject:
+    return next(o for o in MAKE_IT_BLUE.objects if o.name == name)
+
+
+#: The booklet's "Make It Red with an Acid!" (pages 8-9,
+#: instructions/make_it_red.jpg, added 2026-12-02): Make It Blue with citric
+#: acid in place of baking soda. Same props, same pre-filled beaker and clear
+#: cup. NOT yet checked on the bench: no scene capture, and the citric acid
+#: label is assumed to read "citric acid" (the Magic Beaker's).
+MAKE_IT_RED = BenchManifest("make_it_red", [
+    _dish("red cabbage powder cup", "red cabbage powder"),
+    _dish("citric acid cup", "citric acid"),
+    replace(_blue("beaker"),
+            note=("a small clear measuring beaker ALREADY filled with water to the "
+                  "40 mL line: sheet step 1 is done, nothing needs pouring into "
+                  "it. The red cabbage powder goes in here (step 2) and the acid "
+                  "solution is dripped in here (step 6)")),
+    _cup("clear cup", "1/2 cup water",
+         ("acid cup", "cup of water", "half cup of water", "1/2 cup water"),
+         pick=_CUP_PICK,
+         note=("a clear plastic cup ALREADY half full of water: sheet step 3 "
+               "is done. The citric acid goes in here (step 4); the pipette "
+               "draws the acid solution from it (step 5)")),
+    replace(_blue("pipette"),
+            note=("a clear plastic transfer pipette standing upright through the "
+                  "lid of a white paper cup, bulb up; take it with pick_pipette, "
+                  "which also draws liquid into it. Sheet steps 5-6 are these "
+                  "sub-tasks in this order: pick_pipette from the clear cup, "
+                  "dispense into the beaker, place the pipette back, pick up the "
+                  "stirrer, stir the beaker, place the stirrer back. Never plan "
+                  "'dispense while stirring' or pick up the stirrer while the "
+                  "pipette is held")),
+    _blue("pipette cup"),
+    _blue("larger spoon"),
+    replace(_blue("stirrer"),
+            note=("a rod with a white cube on top, standing in its holder; the "
+                  "gripper takes it by the cube. Every stir and every 'mix "
+                  "well' is done with this, after putting down whatever is held")),
+    _blue("stirrer holder"),
+],
+    measured_tool_offset=True,
+    skill_defaults=MAGIC_BEAKER.skill_defaults,
+)
+
 #: Benches selectable with ``run_experiment.py --bench``.
 BENCHES: Dict[str, BenchManifest] = {MAGIC_BEAKER.name: MAGIC_BEAKER,
                                      JELLYFISH.name: JELLYFISH,
-                                     MAKE_IT_BLUE.name: MAKE_IT_BLUE}
+                                     MAKE_IT_BLUE.name: MAKE_IT_BLUE,
+                                     MAKE_IT_RED.name: MAKE_IT_RED}

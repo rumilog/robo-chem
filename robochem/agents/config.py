@@ -22,10 +22,11 @@ ENV_API_KEY = "OPENAI_API_KEY"
 ENV_BASE_URL = "ROBOCHEM_LLM_BASE_URL"
 ENV_CHEAP = "ROBOCHEM_MODEL_CHEAP"
 ENV_STRONG = "ROBOCHEM_MODEL_STRONG"
+ENV_PLANNER = "ROBOCHEM_MODEL_PLANNER"
 
 #: Keys taken from a .env file. An allowlist, so a stray line cannot redefine
 #: PATH or anything else that matters.
-ALLOWED_KEYS = frozenset({ENV_API_KEY, ENV_BASE_URL, ENV_CHEAP, ENV_STRONG})
+ALLOWED_KEYS = frozenset({ENV_API_KEY, ENV_BASE_URL, ENV_CHEAP, ENV_STRONG, ENV_PLANNER})
 
 #: .env spellings that map onto an allowed key. This repo's file predates the
 #: agents and uses the lowercase form.
@@ -35,6 +36,11 @@ KEY_ALIASES = {"openai_api_key": ENV_API_KEY}
 #: which every agent in this package depends on.
 DEFAULT_CHEAP_MODEL = "gpt-4.1-mini"
 DEFAULT_STRONG_MODEL = "gpt-4.1"
+#: The first, whole-task plan only (2026-12-02, on the user's request for a
+#: better model there). One call per run, so a reasoning model's latency and
+#: price do not matter; every per-step call stays on the strong tier. gpt-5.5
+#: rejects ``temperature``; llm_client drops it and retries.
+DEFAULT_PLANNER_MODEL = "gpt-5.5"
 
 #: Models with an announced API shutdown. Warned about, not blocked.
 RETIRED_MODELS = {
@@ -134,6 +140,11 @@ def strong_model() -> str:
     return _resolve(ENV_STRONG, DEFAULT_STRONG_MODEL)
 
 
+def planner_model() -> str:
+    """The first whole-task plan (plan_goal). Replans stay on strong_model."""
+    return _resolve(ENV_PLANNER, DEFAULT_PLANNER_MODEL)
+
+
 def base_url():
     """Optional OpenAI-compatible base URL (Azure, vLLM, OpenRouter, ...)."""
     ensure_loaded()
@@ -151,6 +162,7 @@ def describe() -> dict:
     return {
         "cheap_model": cheap_model(),
         "strong_model": strong_model(),
+        "planner_model": planner_model(),
         "base_url": base_url(),
         "api_key_present": api_key() is not None,
     }

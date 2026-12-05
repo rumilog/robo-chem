@@ -155,10 +155,11 @@ def _create(agent: str, client, request: dict):
     for about twelve minutes, then reports a blocked stage rather than a
     crash.
     """
+    last = None
     for attempt, wait in enumerate((0,) + _BACKOFF):
         if wait:
-            print(f"[llm] {agent}: model unreachable, retrying in {wait}s "
-                  f"({attempt}/{len(_BACKOFF)})")
+            print(f"[llm] {agent}: model unreachable ({type(last).__name__}: "
+                  f"{str(last)[:160]}), retrying in {wait}s ({attempt}/{len(_BACKOFF)})")
             time.sleep(wait)
         try:
             return client.chat.completions.create(**request)

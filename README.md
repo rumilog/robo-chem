@@ -98,7 +98,7 @@ ssh-copy-id franka@franka-Alienware-Area-51-R5
    - scoop dishes are within about **0.62 m** of the base: scoops jammed at
      0.631-0.640 m
    - optional camera-only layout check (the arm does not move):
-     `python scripts/check_bench_layout.py --bench magic_beaker` (or `--bench jellyfish`, `--bench make_it_blue`)
+     `python scripts/check_bench_layout.py --bench magic_beaker` (or `--bench jellyfish`, `--bench make_it_blue`, `--bench make_it_red`)
 
 ### 3. The experiments
 
@@ -141,6 +141,20 @@ python -u scripts/run_experiment.py --bench make_it_blue --workspace-min 0.25 -0
   runs, but the gripper still opens and closes, it is harmless. See
   `progress.md`, 2026-11-18.
 
+**Make It Red with an Acid!** (`instructions/make_it_red.jpg`, 20 sub-tasks):
+
+```bash
+python -u scripts/run_experiment.py --bench make_it_red --workspace-min 0.25 -0.40 -0.13 \
+  --instruction-image instructions/make_it_red.jpg --follow-steps --no-verify --reset
+```
+
+- Same setup as Make It Blue, with the **citric acid** dish (label
+  `citric acid`) in place of baking soda: beaker on `40 ml water` already at
+  40 mL, clear cup on `1/2 cup water` already half full, the pipette in its
+  lidded cup, one scoop flat bowl-up, the stirrer in its holder.
+- Not yet checked on the bench. Run `check_bench_layout.py --bench make_it_red`
+  first; the Make It Blue reach limits apply.
+
 - `--reset` homes the arm and **opens the gripper** before step 1. Use it
   only when starting from scratch.
 - **Resume after a stop:** run the same command **without `--reset`** and
@@ -149,7 +163,7 @@ python -u scripts/run_experiment.py --bench make_it_blue --workspace-min 0.25 -0
 - To see the plan without moving the arm, replace `--reset` with
   `--dry-run`. The cameras and LLM calls still run.
 - Write the report afterwards with
-  `python scripts/write_report.py --bench magic_beaker` (or `--bench jellyfish`, `--bench make_it_blue`).
+  `python scripts/write_report.py --bench magic_beaker` (or `--bench jellyfish`, `--bench make_it_blue`, `--bench make_it_red`).
 
 **Label experiments** (cameras only, the arm is never imported; bench =
 `LABEL_TEST` in `progress.md`):

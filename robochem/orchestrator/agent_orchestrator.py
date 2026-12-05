@@ -151,6 +151,140 @@ def drop_needless_regrasps(plan: Plan) -> List[str]:
     return notes
 
 
+#: The tool every stir is done with (its name on every bench and in sim).
+STIRRER = "stirrer"
+
+_STIR_RE = re.compile(r"\b(?:stir(?:s|red|ring)?|mix(?:es|ed|ing)?)\b")
+_ACTION_RE = re.compile(r"\b(dispense|dispensing|drip|dripping|add|adding|pour|pouring|"
+                        r"dump|dumping|scoop|scooping)\b")
+_STIR_TAIL_RE = re.compile(
+    r"[\s,;]*(?:while|and(?:\s+then)?|then|,)\s+(?:also\s+)?stir(?:s|ring)?\b.*$")
+_HOLD_PICK_RE = re.compile(
+    r"^\s*(?:pick_pipette|pick(?:_up|\s+up)?|grasp|take)\b\s*(?:the\s+)?(?P<obj>.*?)"
+    r"(?:(?:\s+|(?<=\s))(?:from|out of|again)\b.*)?\s*\.?\s*$")
+
+
+def _is_stirrer(name: str) -> bool:
+    name = (name or "").strip().lower()
+    return STIRRER in name and "holder" not in name
+
+
+def fix_stir_grip(plan: Plan) -> List[str]:
+    """
+    Make every stir run with the stirrer in hand, and renumber. Says what it changed.
+
+    Walks the plan, tracking what the gripper holds after each pick and put-down:
+
+    * a stir while something else is held: put that back, pick up the stirrer;
+    * a stir while nothing is held: pick up the stirrer;
+    * a stir combined with another action ("dispense ... while stirring"):
+      split into that action, then the stirrer steps, then the stir;
+    * a "place the stirrer back" while the stirrer is not held: taken out
+      (putting back a stirrer the gripper does not hold cannot be done);
+    * a pick of anything else while the stirrer is held: the stirrer goes
+      back first; and a stirrer still held at the end goes back.
+
+    The user, 2026-12-02: "when stir is mentioned the program should know to
+    drop what it's currently holding then pick up the stirrer". Prompt notes
+    alone did not hold: Make It Blue 2026-11-18 planned "dispense from
+    pipette into beaker while stirring" and the stir steps all failed.
+    """
+    out: List[SubTask] = []
+    notes: List[str] = []
+    held = ""
+
+    def add(text: str, why: str, target: str = "none") -> None:
+        out.append(SubTask(index=0, description=text, rationale=why,
+                           target_container=target))
+
+    picked_by: Dict[str, str] = {}   # object -> the sub-task text that picked it
+    released: set = set()            # objects put down and not picked up since
+    set_aside = ""                   # what was put back to free the hand for the stirrer
+
+    def put_back(obj: str, why: str, note: str) -> None:
+        add(f"place the {obj} back", why)
+        notes.append(note)
+        released.add(obj)
+
+    def do_action(st: SubTask) -> None:
+        nonlocal held, set_aside
+        text = st.description.strip()
+        if _is_stirrer(held) and set_aside and _ACTION_RE.search(text.lower()):
+            # An action that needs the tool set aside for the stir (the
+            # dispense the planner left after "pick up the stirrer").
+            put_back(STIRRER, f"the {set_aside} is needed again",
+                     f"put the stirrer back before sub-task {st.index} ('{text}')")
+            add(picked_by.get(set_aside, f"pick up the {set_aside}"),
+                f"sub-task '{text}' needs the {set_aside}")
+            notes.append(f"picked the {set_aside} up again for sub-task {st.index}")
+            held, set_aside = set_aside, ""
+            released.discard(held)
+        out.append(st)
+
+    for st in plan.subtasks:
+        text = st.description.strip()
+        low = text.lower()
+        put = _PLACE_RE.match(low)
+        pick = None if put else _HOLD_PICK_RE.match(low)
+        if put:
+            obj = put.group("obj").strip()
+            if not _same_container(obj, held) and (
+                    _is_stirrer(obj) or any(_same_container(obj, r) for r in released)):
+                notes.append(f"dropped sub-task {st.index} ('{text}'): the {obj} "
+                             f"is not held, so it cannot be put back")
+                continue
+            out.append(st)
+            released.add(held or obj)
+            held = ""
+            continue
+        if pick:
+            obj = pick.group("obj").strip() or "pipette"
+            if held and _same_container(obj, held):
+                notes.append(f"dropped sub-task {st.index} ('{text}'): the {obj} "
+                             f"is already held")
+                continue
+            if held:
+                put_back(held, "only one object can be held",
+                         f"put the {held} back before sub-task {st.index} ('{text}')")
+            set_aside = held if _is_stirrer(obj) else ""
+            out.append(st)
+            held = obj
+            picked_by[obj] = text
+            released.discard(obj)
+            continue
+        if _STIR_RE.search(low):
+            target = st.target_container
+            if _ACTION_RE.search(low):
+                # "dispense into the beaker while stirring": the action first,
+                # with what is held now, then the stir.
+                action = _STIR_TAIL_RE.sub("", text).strip()
+                if action and action.lower() != low and not _STIR_RE.search(action.lower()):
+                    do_action(replace(st, description=action))
+                    tgt = (target if target and target.lower() != "none" else "")
+                    stir_text = f"stir the {tgt}" if tgt else "stir"
+                    notes.append(f"split sub-task {st.index} ('{text}') into "
+                                 f"'{action}' and '{stir_text}'")
+                    st = replace(st, description=stir_text)
+            if not _is_stirrer(held):
+                if held:
+                    put_back(held, "the stirrer is needed next",
+                             f"put the {held} back before stir sub-task {st.index}")
+                    set_aside = held
+                add(f"pick up the {STIRRER}", "every stir is done with the stirrer")
+                notes.append(f"picked up the stirrer before stir sub-task {st.index}")
+                held = STIRRER
+                released.discard(STIRRER)
+            out.append(st)
+            continue
+        do_action(st)
+    if _is_stirrer(held):
+        add(f"place the {STIRRER} back", "tools go back where they were found")
+        notes.append("put the stirrer back at the end of the plan")
+    if notes:
+        plan.subtasks = [replace(s, index=n) for n, s in enumerate(out, start=1)]
+    return notes
+
+
 def parse_step_overrides(text: str) -> Dict[str, Any]:
     """
     ``pour_angle=60 to_floor=false`` -> ``{"pour_angle": 60, "to_floor": False}``.
@@ -431,7 +565,7 @@ class AgentOrchestrator:
             except LLMResponseError as exc:
                 return self._blocked(record, "planning", str(exc), task, started)
             # Not on a resume: --from-step counts in the stored plan.
-            edits = drop_needless_regrasps(plan)
+            edits = drop_needless_regrasps(plan) + fix_stir_grip(plan)
             for note in edits:
                 self._say(f"[plan] {note}")
             if edits:
@@ -881,6 +1015,14 @@ class AgentOrchestrator:
                     remember(params.get("target_container"), result["lip_xy"])
                 elif skill == "place" and result.get("place_position"):
                     remember(self.held_object, result["place_position"])
+            track = getattr(self.vision, "track", None)
+            if callable(track):
+                # Where the arm set each tool down, as the live run tracked
+                # it: a resume at "pick up the spoon" looks there first.
+                if skill in ("pick_up", "pick_pipette"):
+                    track(params.get("object_name") or result.get("grasped_object"), None)
+                elif skill == "place" and self.held_object and result.get("place_position"):
+                    track(self.held_object, result["place_position"])
             call = SkillCall(skill=skill, params=params,
                              subtask_index=int(st.get("subtask_index") or 0),
                              subtask=str(st.get("subtask") or ""))

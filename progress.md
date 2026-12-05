@@ -1,6 +1,6 @@
 # Progress — robo-chem (Franka + RealSense)
 
-Last updated: 2026-11-19
+Last updated: 2026-12-03
 
 Live manipulation stack for the Franka Panda + RealSense cage. Related but
 separate from the PLATO/agent notes in [`robomail/docs/progress.md`](robomail/docs/progress.md).
@@ -6808,3 +6808,123 @@ only on this bench).
 - This plan had all 20 steps and step 6 right: 15 pick_pipette,
   16 dispense into the beaker, 17 pipette back, 18-20 stirrer, stir the beaker,
   stirrer back.
+
+### 2026-12-02 — New experiment "Make It Red with an Acid!" (`--bench make_it_red`); first plan on gpt-5.5; stir steps fixed in code
+
+- **Sheet:** `instructions/make_it_red.jpg`, booklet pp. 8-9. It is a phone
+  photo (`IMG_6168.jpg`), not cropped. It is Make It Blue with citric acid
+  in place of baking soda: (1) beaker to 40 mL, (2) small scoop of red
+  cabbage powder plus stir, (3) clear cup half full, (4) medium scoop of
+  citric acid in the clear cup plus "mix well", (5) fill the pipette from it,
+  (6) drip into the indicator "while stirring". Purple should turn bright red.
+- **Manifest `MAKE_IT_RED`** in `bench_manifest.py`. It copies `MAKE_IT_BLUE`
+  and swaps the baking soda dish for a `citric acid` dish. The beaker and
+  clear cup notes say they are already filled. **Not checked on the bench:**
+  there is no scene capture, and the citric acid label is assumed to read
+  `citric acid`. Run `check_bench_layout.py --bench make_it_red` before the
+  first run.
+- **First plan now uses gpt-5.5** (the user asked for a better model there).
+  `config.planner_model()` reads env `ROBOCHEM_MODEL_PLANNER`, default
+  `gpt-5.5`, and is used by `plan_goal` only. Replans, skill calls and the
+  scene stay on gpt-4.1 / gpt-4.1-mini. gpt-5.5 rejects `temperature`, and
+  `llm_client` already drops it and retries. Other models this key can use:
+  gpt-5, 5.1, 5.2, 5.4, 5.5 (and -pro), o3. The run log's `models` now lists
+  `planner_model`.
+- **Stir rule in code: `fix_stir_grip(plan)`** in `agent_orchestrator.py`.
+  It runs after `drop_needless_regrasps` on every fresh plan (not on a resume).
+  It follows what is held through the plan's picks and put-downs.
+  - A stir or mix step makes the arm put back whatever it holds and pick up
+    the stirrer.
+  - "X while stirring" / "X and stir" is split: X first, then the stirrer,
+    then the stir.
+  - A "place the stirrer back" while the stirrer is not held is removed.
+  - A pick of something else while the stirrer is held puts the stirrer back
+    first.
+  - A stirrer still held at the end goes back.
+  - On the 2026-11-18 Make It Blue plan that failed (16/20), it produces
+    dispense → pipette back → stirrer → stir → stirrer back. On a correct plan
+    it changes nothing. Edits are printed as `[plan] …` and go into
+    `plan_edits` in the record. New test `test_every_stir_has_the_stirrer_in_hand`.
+    `test_agents_offline.py`: 143 passed.
+  - **Gap found and fixed:** gpt-5.5 writes "Pick the pipette from the clear
+    cup" (no "up"). The first pick pattern missed it, so the pipette would
+    have counted as not held.
+- **Dry run:** `experiments/run_20261202_162212/`, the README command with
+  `--dry-run`. All 20 sub-tasks resolved and `plan_edits` was empty. The
+  plan: spoon → red cabbage → beaker → spoon back → stir beaker; spoon →
+  citric acid → clear cup → spoon back → stir clear cup; pick_pipette from the
+  clear cup → dispense into the beaker → pipette back → stir beaker → stirrer
+  back. Every tool went back, each stir sat between its own stirrer pick and
+  put-back, and step 6 was serialised and logged as a capability workaround.
+  The scene names came from the manifest, and preflight does not run in a dry
+  run, so **no camera check of the labels yet**.
+
+### 2026-12-03 19:30 — Make It Blue: baking soda steps 8-11 skipped because step 8 picked up the pipette instead of the spoon (fixed, not yet re-run)
+
+- Run: `experiments/run_20261203_193058/`, make_it_blue with `--reset`.
+  Stopped by Ctrl-C in step 15 (pick_pipette).
+  - Steps 1-7 ran: red cabbage into the beaker, stir, both tools back.
+    Step 2's lift-out jammed 3 times (`joint_velocity_discontinuity`), and a
+    retry got it out.
+  - **Step 8 (pick up the spoon) failed twice.** The arm had set the spoon
+    down at (0.510, -0.205) in step 4. Each camera then took its
+    top-scoring `white plastic tool`:
+    - cams 4 and 5 (2 to 8 candidates each) took the **pipette bulb** at
+      (0.45, 0.245, z 0.136);
+    - cam 2 took something at (0.55, 0.44);
+    - only cam 3 took the spoon, at (0.508, -0.203).
+    The 2-camera cluster won, the grasp closed on the pipette (15-18 mm),
+    and it was lost in the lift. Steps 9-11 (scoop and dump baking soda,
+    spoon back) were then infeasible and passed over. **No baking soda went
+    into the clear cup.** Steps 12-14 stirred plain water.
+  - The arm's own record of where it set the spoon down was used only for
+    labelled containers, never for SAM-prompt tools.
+- **Fix (`VisionSystem._locate_near`):** a bench object found by SAM prompt,
+  that the arm itself set down, is looked for there first. Each camera takes,
+  from **all** its candidates (`segment_instances`), the one whose centroid
+  is within `track_tolerance` (50 mm) of the set-down xy. The usual
+  0.5 score floor is skipped there, because a non-top candidate can score
+  under it. If no camera has one there (moved by hand), it falls back to the
+  normal search. Checked on stand-in cameras that repeat the 19:30
+  candidates: it picks cams 3/4/5 on the spoon, and returns None for a spot
+  with nothing there. **Not yet on the robot.**
+- **A resume now restores where tools were set down too:**
+  `_restore` replays `vision.track` for pick and place steps, so a resume at
+  "pick up the spoon" also uses `_locate_near`.
+- **Ctrl-C still writes no record.** One was rebuilt from console.log:
+  `experiments/run_20261203_193058/agent_run_20261203_193058_rebuilt.json`.
+  It has the 20-step plan, steps 1-7 ok with the pick sites and set-down
+  spots from the log, and step 8 failed. Resume from 8:
+  `python -u scripts/run_experiment.py --bench make_it_blue --workspace-min 0.25 -0.40 -0.13 --resume experiments/run_20261203_193058/agent_run_20261203_193058_rebuilt.json --from-step 8 --no-verify`
+  Before the rebuild, `--resume latest` would have taken the 18:48
+  make_it_red record. It sorts records by file name, so the rebuilt one is
+  now newest, but give the path anyway.
+- **Same folder, ~19:48: the resume was started after the dishes AND their
+  labels were swapped.** Red cabbage went from (0.622, +0.066) to
+  (0.645, -0.127), and baking soda from (0.658, -0.083) to (0.648, +0.059).
+  Preflight read the labels fresh and placed baking soda at its new spot,
+  4/4 cameras `BAKING SODA` and 4/4 `RED CABBAGE POWDER` on the other dish.
+  Swapping powders mid-run works when **the label paper moves with the
+  dish**: dishes are found by label every time, the robot never looks at the
+  powder, and the 12-03 set-down tracking applies only to objects the arm
+  itself put down (tools; preflight never moves a bowl).
+  - **One gap: scan reuse.** A dish scanned earlier (preflight scans every
+    dish at the start) and not touched since is reused when one camera's
+    crop changed by ≤ 5% of pixels (`reuse_max_change`). A purple ↔ white
+    swap changes the crop far more than that. Two white powders that look
+    alike might not, if most of the paper is hidden. For runs where dishes
+    are swapped on purpose, add `--rescan-always`. It re-reads labels before
+    every skill, at about 10 s per skill.
+  - Both dishes are still past the scoop limit after the swap (x 0.645 and
+    0.648 vs 0.62). Step 2's lift-out jammed at 0.622 in this run.
+
+### 2026-12-04 — Jellyfish: "SkillCallAgent: model unreachable" right after a good spoon pick
+
+- The spoon pick worked, and so did the 12-03 set-down lookup: 4/4 cams at
+  (0.380, -0.182). Right after it, the next skill call to OpenAI failed and
+  retried (3/10/30/60/120 s ...). A test from this machine a few minutes
+  later: `api.openai.com/v1/models` answered **200 in 0.9 s**. So the outage
+  was temporary (network or OpenAI side), not the key or the code.
+- The retry line did not say which error it was. It now prints the
+  exception type and message (`llm_client._create`), e.g.
+  `RateLimitError` (quota or billing) vs `APIConnectionError` (network).
