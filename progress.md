@@ -1,6 +1,6 @@
 # Progress — robo-chem (Franka + RealSense)
 
-Last updated: 2026-12-03
+Last updated: 2026-12-09
 
 Live manipulation stack for the Franka Panda + RealSense cage. Related but
 separate from the PLATO/agent notes in [`robomail/docs/progress.md`](robomail/docs/progress.md).
@@ -6928,3 +6928,35 @@ only on this bench).
 - The retry line did not say which error it was. It now prints the
   exception type and message (`llm_client._create`), e.g.
   `RateLimitError` (quota or billing) vs `APIConnectionError` (network).
+
+### 2026-12-09 — Run lengths per experiment: `RUN_TIMINGS.md` + `scripts/run_timings.py`
+
+- `python scripts/run_timings.py` reads every run record in `experiments/`
+  (70 on 12-09) and each run folder's console.log, then writes
+  `RUN_TIMINGS.md`. It only reads files: no robot, cameras or model.
+- **Full run** = step 1 to the plan's last step in one go, on the robot: not
+  a dry run, not a resume, not blocked early. 25 such runs. Averages leave
+  out a full run where fewer than half the steps succeeded:
+  `run_20261203_203316`, which jammed in the dish at step 2 and had steps
+  3-20 refused in ~2 s each, 1/20 in 5.6 min.
+- **Five runs per experiment** (the user's choice, 12-09): `EXCLUDED` in the
+  script leaves out Jellyfish's first run (10-22) and its last two (12-04),
+  and Make It Red's last (12-03 18:48). They are still listed, marked †.
+  Means (min): Magic Beaker 30.9 (all 5 clean), Jellyfish 18.9 (clean 19.1),
+  Make It Blue 17.3 (the one clean run 20.6), Make It Red 18.7 (clean 19.1). Runs with failed steps are shorter, because a
+  failed step skips its motion.
+- **Split:** arm motion ~68-73%, perception ~16-22% (preflight 5-7% plus
+  scans inside skills 11-15%), planning and photos ~5%, step checks 3-4%,
+  skill-call model ~3%.
+- **What is measured and what is not.** Scans are measured: console
+  "full scan … N s" (11.6 s for a tool, 13-14 s for a labelled container)
+  and "reusing it, N s" (~6.3 s). The skill-call model time is **not
+  logged** on real runs. It is estimated as 1.8 s per step, the median
+  step of the dry runs, which matches the ~2 s refused steps. Arm motion is
+  the remainder of the step time, and it includes homing, settle waits and
+  the camera reads inside a scoop (surface map). To measure these directly,
+  time `plan_skill_call` and the skill separately in
+  `_execute_plan` (not done).
+- Records from before 2026-11-04 have no console.log, so they have no split.
+  That is the 10-22 Jellyfish run. Ctrl-C runs write no record and are
+  missing.

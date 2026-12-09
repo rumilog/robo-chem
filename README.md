@@ -107,6 +107,11 @@ writes everything (record, `console.log`, photos, checks, scoop maps) to
 `experiments/run_<time>/` in **your** clone. That folder is gitignored, so it
 is not shared through git.
 
+How long each experiment takes, and how that splits between planning,
+perception and arm motion: [`RUN_TIMINGS.md`](RUN_TIMINGS.md) (rebuild it
+with `python scripts/run_timings.py` after new runs). Means of full runs:
+five runs each: Magic Beaker ~31 min, Jellyfish ~19, Make It Blue ~17, Make It Red ~19.
+
 **Magic Beaker** (`instructions/magic_beaker.png`, 31 sub-tasks, ~30 min):
 
 ```bash
